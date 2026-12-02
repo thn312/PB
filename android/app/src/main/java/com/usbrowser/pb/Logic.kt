@@ -21,6 +21,12 @@ object Urls {
     /** Only these stay in the browser; anything else (tel:, intent:, twitter://…) would open another app. */
     fun isWeb(scheme: String?) = scheme?.lowercase() in setOf("http", "https", "about", "data", "blob", "javascript")
 
+    private val youtube = Regex("""^(https?://)(www\.)?youtube\.com(?=[/:?#]|$)""", RegexOption.IGNORE_CASE)
+
+    /** youtube.com / www.youtube.com -> m.youtube.com (same path and query), else null. */
+    fun mobileYouTube(url: String): String? =
+        if (youtube.containsMatchIn(url)) youtube.replaceFirst(url, "$1m.youtube.com") else null
+
     /** "US" -> 🇺🇸 */
     fun flag(country: String) = country.uppercase().filter { it in 'A'..'Z' }
         .map { String(Character.toChars(0x1F1E6 + (it - 'A'))) }.joinToString("")
@@ -63,4 +69,17 @@ object Blocklist {
             h = h.substring(dot + 1)
         }
     }
+}
+
+/** Start-page tiles show a letter, not a favicon: fetching icons would bypass the proxy. */
+object Tiles {
+    /** "https://m.youtube.com/x" -> "Y" */
+    fun letter(url: String): String {
+        val host = runCatching { java.net.URI(url).host }.getOrNull() ?: url
+        val name = host.split('.').firstOrNull { it.isNotEmpty() && it !in setOf("www", "m", "mobile") } ?: host
+        return name.firstOrNull()?.uppercase() ?: "?"
+    }
+
+    /** Stable per URL, so a tile keeps its color across launches. */
+    fun colorIndex(url: String, colors: Int) = url.sumOf { it.code } % colors
 }

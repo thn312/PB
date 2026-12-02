@@ -105,3 +105,45 @@ class HistoryStore(ctx: Context) {
         runCatching { file.writeText(a.toString()) }
     }
 }
+
+data class Bookmark(val title: String, val url: String, val id: String = UUID.randomUUID().toString())
+
+/** Start-page bookmarks, only on this device (files/bookmarks.json). */
+class BookmarkStore(ctx: Context) {
+    private val file = File(ctx.filesDir, "bookmarks.json")
+    var items by mutableStateOf(load())
+        private set
+
+    private fun load(): List<Bookmark> {
+        if (!file.exists()) return listOf( // first launch: a few starters
+            Bookmark("YouTube", "https://m.youtube.com"),
+            Bookmark("X", "https://x.com"),
+            Bookmark("Google", "https://www.google.com"),
+        )
+        return runCatching {
+            val a = JSONArray(file.readText())
+            (0 until a.length()).map { i ->
+                val o = a.getJSONObject(i)
+                Bookmark(o.optString("title"), o.getString("url"), o.getString("id"))
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun contains(url: String) = items.any { it.url == url }
+
+    /** Adds the page, or removes it if it's already bookmarked. */
+    fun toggle(url: String, title: String) {
+        if (!(url.startsWith("http://") || url.startsWith("https://"))) return
+        items = if (contains(url)) items.filter { it.url != url }
+                else items + Bookmark(title.ifBlank { android.net.Uri.parse(url).host ?: url }, url)
+        save()
+    }
+
+    fun delete(b: Bookmark) { items = items.filter { it.id != b.id }; save() }
+
+    private fun save() {
+        val a = JSONArray()
+        items.forEach { a.put(JSONObject().put("title", it.title).put("url", it.url).put("id", it.id)) }
+        runCatching { file.writeText(a.toString()) }
+    }
+}

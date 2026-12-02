@@ -138,6 +138,7 @@ final class Browser: ObservableObject {
     private var spoofJS = ""
     private var youtubeJS = ""
     let history = HistoryStore()
+    let bookmarks = BookmarkStore()
     /// For app-side requests (search suggestions): same route as the tabs, proxy or direct.
     private(set) var session: URLSession?
 
@@ -232,7 +233,7 @@ final class Browser: ObservableObject {
             let sc = URLSessionConfiguration.ephemeral
             sc.proxyConfigurations = [proxy]
             session = URLSession(configuration: sc)
-            newTab("https://browserleaks.com/ip")
+            newTab()
         } catch {
             guard mine == attempt else { return }
             status = "Proxy error (\(p.label)): \(error.localizedDescription)"
@@ -254,7 +255,9 @@ final class Browser: ObservableObject {
         store.proxyConfigurations = proxy.map { [$0] } ?? [] // shared store: always reset, or a direct session would keep the old proxy
         let config = WKWebViewConfiguration()
         config.websiteDataStore = store
-        config.allowsInlineMediaPlayback = true // like Safari: feed videos (X, etc.) play in the page, not fullscreen
+        config.defaultWebpagePreferences.preferredContentMode = .mobile // iPad WebViews otherwise pretend to be a Mac
+        config.allowsInlineMediaPlayback = true
+        config.allowsPictureInPictureMediaPlayback = true // like Safari: feed videos (X, etc.) play in the page, not fullscreen
         // Look exactly like Safari: a bare WKWebView UA lacks "Version/x Safari/604.1", which sites use to flag in-app browsers.
         let v = UIDevice.current.systemVersion.split(separator: ".").prefix(2).joined(separator: ".")
         config.applicationNameForUserAgent = "Version/\(v.contains(".") ? v : v + ".0") Mobile/15E148 Safari/604.1"
@@ -293,12 +296,13 @@ final class Browser: ObservableObject {
     }
 
     @discardableResult
-    func newTab(_ address: String = "https://www.google.com", config: WKWebViewConfiguration? = nil) -> Tab? {
-        guard let config = config ?? self.config else { return nil }
-        let tab = Tab(config: config, browser: self)
+    /// No address: the start page (bookmarks). Pop-ups pass their own `config` and get WebKit's content instead.
+    func newTab(_ address: String = "", config: WKWebViewConfiguration? = nil) -> Tab? {
+        guard let cfg = config ?? self.config else { return nil }
+        let tab = Tab(config: cfg, browser: self)
         tabs.append(tab)
         current = tab
-        if !address.isEmpty { tab.go(address) }
+        if !address.isEmpty { tab.go(address) } else if config == nil { tab.home = true }
         return tab
     }
 
@@ -321,6 +325,8 @@ final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate,
     @Published var canGoBack = false
     @Published var canGoForward = false
     @Published var error = ""
+    /// Showing the start page instead of the web view.
+    @Published var home = false
 
     init(config: WKWebViewConfiguration, browser: Browser) {
         webView = WKWebView(frame: .zero, configuration: config)
@@ -352,7 +358,35 @@ final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate,
         }
         guard let url else { error = "Invalid address: \(t)"; return }
         error = ""
+        home = false
         webView.load(URLRequest(url: url))
+    }
+
+    /// Picture in Picture for the playing (or first) video. Also turns PiP off if it's already on.
+    /// Clears `disablePictureInPicture`, which some sites set to block it.
+    func togglePictureInPicture() {
+        let js = """
+        (() => {
+          const vs = [...document.querySelectorAll('video')];
+          const v = vs.find(x => !x.paused) || vs[0];
+          if (!v) return 'none';
+          v.disablePictureInPicture = false;
+          v.removeAttribute('disablepictureinpicture');
+          if (v.webkitSupportsPresentationMode && v.webkitSupportsPresentationMode('picture-in-picture')) {
+            v.webkitSetPresentationMode(v.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture');
+            return 'ok';
+          }
+          return 'unsupported';
+        })()
+        """
+        // evaluateJavaScript counts as a user gesture, which PiP requires.
+        webView.evaluateJavaScript(js) { [weak self] result, _ in
+            switch result as? String {
+            case "none": self?.error = "No video on this page"
+            case "unsupported": self?.error = "This video can't play in Picture in Picture"
+            default: break
+            }
+        }
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -375,6 +409,14 @@ final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate,
             if allowApps, navigationAction.navigationType == .linkActivated, let url { UIApplication.shared.open(url) }
             return decisionHandler(.cancel)
         }
+        // Prefer YouTube's mobile site. The 5 s guard stops a loop if YouTube ever bounces us back to www.
+        if navigationAction.targetFrame?.isMainFrame == true, let m = Self.mobileYouTube(url),
+           Date().timeIntervalSince(ytRewroteAt) > 5 {
+            ytRewroteAt = Date()
+            decisionHandler(.cancel)
+            webView.load(URLRequest(url: m))
+            return
+        }
         if allowApps { return decisionHandler(.allow) } // iOS may hand universal links (x.com…) to their app
         // shortcut: allow+2 is WebKit's private "allow without trying app link"; if a future iOS drops it, links may open apps again.
         decisionHandler(WKNavigationActionPolicy(rawValue: WKNavigationActionPolicy.allow.rawValue + 2) ?? .allow)
@@ -386,6 +428,16 @@ final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate,
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         report(error)
+    }
+
+    private var ytRewroteAt = Date.distantPast
+
+    /// youtube.com / www.youtube.com -> m.youtube.com (same path and query), else nil.
+    static func mobileYouTube(_ url: URL?) -> URL? {
+        guard let url, ["youtube.com", "www.youtube.com"].contains(url.host()?.lowercased() ?? ""),
+              var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        c.host = "m.youtube.com"
+        return c.url
     }
 
     private func report(_ e: Error) {

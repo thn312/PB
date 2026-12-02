@@ -20,6 +20,12 @@ Also: tabs, Chrome-style address bar and bottom toolbar, and a built-in **ad & t
 - **History** (⋯ → History): pages you visited, grouped by day, searchable, swipe to delete, Clear to wipe. Stored only on the device.
 - **Suggestions while typing**: matching pages from history plus Google search suggestions. Suggestion requests go through the active proxy (or direct in No Proxy mode), same as the tabs.
 
+## Start page, bookmarks, Picture in Picture
+Both apps. On Android, PiP shrinks the whole app, so PB first stretches the playing video over the page and hides its own bars; the Home button while a video is fullscreen also enters PiP.
+
+- New tabs open a **start page** of bookmark tiles. ⋯ → **Add/Remove Bookmark** for the current page, ⋯ → **Home** to go back to it, long-press a tile to delete it. Tiles show letters, not favicons (fetching icons would bypass the proxy).
+- ⋯ → **Picture in Picture** pops the playing video into a floating window (works on YouTube too). Fullscreen video also goes to PiP when you swipe home.
+
 ## Cookies & site data (iOS)
 ⋯ → **Cookies & Site Data** for the current site:
 - list its cookies, swipe to delete one;

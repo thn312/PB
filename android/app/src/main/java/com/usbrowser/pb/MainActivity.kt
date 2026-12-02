@@ -4,7 +4,10 @@ import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.app.PictureInPictureParams
+import android.content.res.Configuration
 import android.os.Bundle
+import android.util.Rational
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.ValueCallback
@@ -14,6 +17,9 @@ import androidx.activity.addCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -22,6 +28,9 @@ class MainActivity : ComponentActivity() {
     private var fullscreenView: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
     private var fileCallback: ValueCallback<Array<Uri>>? = null
+    /** In Picture in Picture: the UI shows only the page (the video). */
+    var inPip by mutableStateOf(false)
+        private set
 
     private val filePicker = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         fileCallback?.onReceiveValue(uris.toTypedArray())
@@ -46,6 +55,29 @@ class MainActivity : ComponentActivity() {
                 else -> moveTaskToBack(true) // keep tabs (and music) alive instead of closing
             }
         }
+    }
+
+    /** ⋯ → Picture in Picture. */
+    fun startPip() {
+        if (fullscreenView != null) { enterPip(); return }
+        val tab = browser.current ?: return
+        tab.fillWithVideo { ok -> if (ok) enterPip() else tab.error = "No video on this page" }
+    }
+
+    private fun enterPip() {
+        runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }
+    }
+
+    // Home button while a video is fullscreen: shrink to PiP, like iOS.
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (fullscreenView != null) enterPip()
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPip = isInPictureInPictureMode
+        if (!isInPictureInPictureMode) browser.current?.unfillVideo()
     }
 
     override fun onPause() {

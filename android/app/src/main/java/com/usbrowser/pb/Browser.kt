@@ -21,6 +21,7 @@ import kotlin.coroutines.resume
 class Browser(val activity: MainActivity) {
     val prefs = Prefs(activity)
     val history = HistoryStore(activity)
+    val bookmarks = BookmarkStore(activity)
     val scope = MainScope()
 
     var tabs by mutableStateOf(listOf<Tab>())
@@ -125,7 +126,7 @@ class Browser(val activity: MainActivity) {
             connectedProxy = p
             status = if (geo != null && p != null) "${Urls.flag(geo.country)} ${geo.city}, ${geo.region} · ${geo.ip} · ${p.label}"
                      else "⚠️ Direct · real IP (no proxy)"
-            newTab(if (p != null) "https://browserleaks.com/ip" else Urls.HOME)
+            newTab()
         } catch (e: Exception) {
             if (mine == attempt) status = "Proxy error${p?.let { " (${it.label})" } ?: ""}: ${e.message ?: e.javaClass.simpleName}"
         } finally {
@@ -166,12 +167,13 @@ class Browser(val activity: MainActivity) {
         }
     }
 
-    fun newTab(url: String = Urls.HOME): Tab {
+    /** No url: the start page (bookmarks). Pop-ups pass home = false and get the page WebView loads into them. */
+    fun newTab(url: String = "", home: Boolean = url.isEmpty()): Tab {
         val t = Tab(this, activity)
         t.installScripts(scripts())
         tabs = tabs + t
         current = t
-        if (url.isNotEmpty()) t.go(url)
+        if (url.isNotEmpty()) t.go(url) else t.home = home
         return t
     }
 

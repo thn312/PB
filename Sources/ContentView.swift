@@ -20,7 +20,7 @@ struct ContentView: View {
         Group {
             if let tab = browser.current {
                 // .id resets the address bar state when switching tabs.
-                BrowserScreen(browser: browser, tab: tab, sheet: $sheet).id(tab.id)
+                BrowserScreen(browser: browser, tab: tab, bookmarks: browser.bookmarks, sheet: $sheet).id(tab.id)
             } else {
                 ConnectScreen(browser: browser, sheet: $sheet)
             }
@@ -70,6 +70,7 @@ struct ConnectScreen: View {
 struct BrowserScreen: View {
     @ObservedObject var browser: Browser
     @ObservedObject var tab: Tab
+    @ObservedObject var bookmarks: BookmarkStore
     @Binding var sheet: ContentView.Sheet?
     @State private var text = ""
     @State private var suggestions: [String] = []
@@ -89,6 +90,7 @@ struct BrowserScreen: View {
             addressBar
             ZStack(alignment: .top) {
                 WebViewHost(webView: tab.webView)
+                if tab.home { StartPage(bookmarks: bookmarks) { tab.go($0) } }
                 if !tab.error.isEmpty {
                     Text(tab.error)
                         .font(.caption).foregroundStyle(.white)
@@ -238,6 +240,14 @@ struct BrowserScreen: View {
             .accessibilityLabel("\(browser.tabs.count) tabs")
             Menu {
                 Button("New Tab", systemImage: "plus") { browser.newTab() }
+                Button("Home", systemImage: "house") { tab.home = true }
+                if !tab.home, tab.url != nil {
+                    let saved = bookmarks.contains(tab.url)
+                    Button(saved ? "Remove Bookmark" : "Add Bookmark", systemImage: saved ? "star.slash" : "star") {
+                        bookmarks.toggle(url: tab.url, title: tab.title)
+                    }
+                }
+                Button("Picture in Picture", systemImage: "pip.enter") { tab.togglePictureInPicture() }
                 Toggle(isOn: $browser.adblock) {
                     Label("Block Ads & Trackers", systemImage: "shield.lefthalf.filled")
                 }
@@ -590,5 +600,48 @@ struct SiteDataView: View {
         cookies = site.isEmpty ? [] : await SiteData.cookies(for: site)
         loaded = true
         copied = false
+    }
+}
+
+/// New-tab page: bookmark tiles, like Chrome/Brave.
+struct StartPage: View {
+    @ObservedObject var bookmarks: BookmarkStore
+    let open: (String) -> Void
+    private let palette: [Color] = [.orange, .red, .pink, .purple, .indigo, .blue, .teal, .green]
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 28) {
+                Image(systemName: "globe.americas.fill")
+                    .font(.system(size: 48)).foregroundStyle(.orange)
+                    .padding(.top, 48)
+                if bookmarks.items.isEmpty {
+                    Text("No bookmarks yet.\nOpen a page, then ⋯ → Add Bookmark.")
+                        .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 20) {
+                    ForEach(bookmarks.items) { b in
+                        Button { open(b.url) } label: {
+                            VStack(spacing: 6) {
+                                Text(b.letter)
+                                    .font(.title2.bold()).foregroundStyle(.white)
+                                    .frame(width: 56, height: 56)
+                                    .background(palette[b.colorIndex % palette.count], in: RoundedRectangle(cornerRadius: 14))
+                                Text(b.title).font(.caption).lineLimit(1).foregroundStyle(.primary)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button("Delete Bookmark", systemImage: "trash", role: .destructive) { bookmarks.delete(b) }
+                        }
+                        .accessibilityLabel(b.title)
+                        .accessibilityHint("Long-press to delete")
+                    }
+                }
+                .padding(.horizontal)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(.systemBackground))
     }
 }

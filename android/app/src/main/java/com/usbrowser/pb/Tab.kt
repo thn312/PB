@@ -49,10 +49,13 @@ class Tab(private val browser: Browser, private val activity: MainActivity) {
     var error by mutableStateOf("")
     /** Link the user long-pressed; the UI shows a menu for it. */
     var longPressUrl by mutableStateOf<String?>(null)
+    /** Showing the start page instead of the web view. */
+    var home by mutableStateOf(false)
 
     private var scripts = listOf<ScriptHandler>()
     @Volatile private var pageHost: String? = null // read on WebView's network thread
     private var authTries = 0
+    private var ytRewroteAt = 0L
 
     init {
         webView.settings.apply {
@@ -66,6 +69,7 @@ class Tab(private val browser: Browser, private val activity: MainActivity) {
             // Look like Chrome: the stock WebView UA ("; wv", "Version/4.0") tells sites it's an in-app browser.
             userAgentString = WebSettings.getDefaultUserAgent(activity)
                 .replace("; wv", "").replace(Regex("""Version/[\d.]+ """), "")
+                .let { if ("Mobile" in it) it else it.replace("Safari/", "Mobile Safari/") } // tablets: still get mobile sites
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true) // needed by some logins
         webView.webViewClient = Client()
@@ -80,8 +84,9 @@ class Tab(private val browser: Browser, private val activity: MainActivity) {
     }
 
     fun go(input: String) {
-        val u = Urls.resolve(input) ?: return
+        val u = Urls.resolve(input)?.let { Urls.mobileYouTube(it) ?: it } ?: return
         error = ""
+        home = false
         webView.loadUrl(u)
     }
 
@@ -90,6 +95,33 @@ class Tab(private val browser: Browser, private val activity: MainActivity) {
         scripts.forEach { it.remove() }
         scripts = sources.map { WebViewCompat.addDocumentStartJavaScript(webView, it, setOf("*")) }
     }
+
+    /**
+     * Android's Picture in Picture shrinks the whole app, so first stretch the playing video over the page;
+     * the PiP window then shows just the video. Calls back with false if the page has no video.
+     * shortcut: a video inside a CSS-transformed container may not fill the window; fix per site if needed.
+     */
+    fun fillWithVideo(done: (Boolean) -> Unit) {
+        val js = """
+            (() => {
+              const vs = [...document.querySelectorAll('video')];
+              const v = vs.find(x => !x.paused) || vs[0];
+              if (!v) return 'none';
+              let s = document.getElementById('__pb_pip');
+              if (!s) { s = document.createElement('style'); s.id = '__pb_pip'; document.documentElement.appendChild(s); }
+              s.textContent = 'video[data-pb-pip]{position:fixed!important;inset:0!important;width:100vw!important;' +
+                'height:100vh!important;max-width:none!important;z-index:2147483647!important;background:#000!important;' +
+                'object-fit:contain!important;transform:none!important}';
+              v.setAttribute('data-pb-pip', '1');
+              return 'ok';
+            })()
+        """.trimIndent()
+        webView.evaluateJavascript(js) { done(it == "\"ok\"") }
+    }
+
+    fun unfillVideo() = webView.evaluateJavascript(
+        "document.getElementById('__pb_pip')?.remove(); document.querySelectorAll('[data-pb-pip]').forEach(v => v.removeAttribute('data-pb-pip'))",
+        null)
 
     fun destroy() {
         scripts.forEach { it.remove() }
@@ -118,7 +150,16 @@ class Tab(private val browser: Browser, private val activity: MainActivity) {
 
     private inner class Client : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-            if (Urls.isWeb(request.url.scheme)) return false // stays in PB (Android doesn't hand web links to apps here)
+            if (Urls.isWeb(request.url.scheme)) {
+                // Prefer YouTube's mobile site. The 5 s guard stops a loop if YouTube ever bounces us back to www.
+                val m = if (request.isForMainFrame) Urls.mobileYouTube(request.url.toString()) else null
+                if (m != null && System.currentTimeMillis() - ytRewroteAt > 5000) {
+                    ytRewroteAt = System.currentTimeMillis()
+                    view.loadUrl(m)
+                    return true
+                }
+                return false // stays in PB (Android doesn't hand web links to apps here)
+            }
             // tel:, mailto:, intent:, twitter://… would open another app, outside the proxy.
             if (browser.allowApps && request.hasGesture()) openExternally(request.url.toString())
             return true
@@ -173,7 +214,7 @@ class Tab(private val browser: Browser, private val activity: MainActivity) {
 
         override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
             if (!isUserGesture) return false // no pop-ups the user didn't ask for
-            val tab = browser.newTab("")
+            val tab = browser.newTab("", home = false)
             (resultMsg.obj as WebView.WebViewTransport).webView = tab.webView
             resultMsg.sendToTarget()
             return true

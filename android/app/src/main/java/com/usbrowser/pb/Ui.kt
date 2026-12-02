@@ -7,7 +7,12 @@ import android.net.Uri
 import android.view.ViewGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +45,10 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.PictureInPicture
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NetworkCheck
@@ -174,6 +183,11 @@ private fun BrowserScreen(b: Browser, tab: Tab, open: (Sheet) -> Unit) {
     }
     fun submit(input: String) { tab.go(input); focus.clearFocus() }
 
+    if (b.activity.inPip) {
+        AndroidView(factory = { tab.webView.apply { (parent as? ViewGroup)?.removeView(this) } }, modifier = Modifier.fillMaxSize())
+        return
+    }
+
     Column(Modifier.fillMaxSize()) {
         // Address bar
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -217,6 +231,7 @@ private fun BrowserScreen(b: Browser, tab: Tab, open: (Sheet) -> Unit) {
 
         Box(Modifier.weight(1f)) {
             AndroidView(factory = { tab.webView.apply { (parent as? ViewGroup)?.removeView(this) } }, modifier = Modifier.fillMaxSize())
+            if (tab.home) StartPage(b) { submit(it) }
             if (tab.error.isNotEmpty()) {
                 Text(tab.error, color = Color.White, fontSize = 12.sp,
                     modifier = Modifier.fillMaxWidth().background(Color(0xE6D32F2F)).clickable { tab.error = "" }.padding(10.dp))
@@ -283,6 +298,16 @@ private fun BottomBar(b: Browser, tab: Tab, open: (Sheet) -> Unit) {
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("New Tab") }, leadingIcon = { Icon(Icons.Filled.Add, null) },
                     onClick = { menu = false; b.newTab() })
+                DropdownMenuItem(text = { Text("Home") }, leadingIcon = { Icon(Icons.Filled.Home, null) },
+                    onClick = { menu = false; tab.home = true })
+                if (!tab.home && tab.url.isNotEmpty()) {
+                    val saved = b.bookmarks.contains(tab.url)
+                    DropdownMenuItem(text = { Text(if (saved) "Remove Bookmark" else "Add Bookmark") },
+                        leadingIcon = { Icon(if (saved) Icons.Filled.Star else Icons.Filled.StarBorder, null) },
+                        onClick = { menu = false; b.bookmarks.toggle(tab.url, tab.title) })
+                }
+                DropdownMenuItem(text = { Text("Picture in Picture") }, leadingIcon = { Icon(Icons.Filled.PictureInPicture, null) },
+                    onClick = { menu = false; b.activity.startPip() })
                 DropdownMenuItem(text = { Text("History") }, leadingIcon = { Icon(Icons.Filled.History, null) },
                     onClick = { menu = false; open(Sheet.History) })
                 DropdownMenuItem(text = { Text("Check My IP") }, leadingIcon = { Icon(Icons.Filled.NetworkCheck, null) },
@@ -477,4 +502,41 @@ private fun ProxyEditor(start: ProxyEntry, isNew: Boolean, onDismiss: () -> Unit
         confirmButton = { TextButton(onClick = { onSave(candidate) }, enabled = candidate.valid) { Text("Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+private val TileColors = listOf(
+    Color(0xFFF26A1B), Color(0xFFE53935), Color(0xFFD81B60), Color(0xFF8E24AA),
+    Color(0xFF3949AB), Color(0xFF1E88E5), Color(0xFF00897B), Color(0xFF43A047),
+)
+
+/** New-tab page: bookmark tiles, like Chrome/Brave. Long-press a tile to delete it. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun StartPage(b: Browser, open: (String) -> Unit) {
+    var deleting by remember { mutableStateOf<Bookmark?>(null) }
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(Icons.Filled.Public, null, tint = Orange, modifier = Modifier.padding(top = 48.dp, bottom = 24.dp).size(48.dp))
+        if (b.bookmarks.items.isEmpty()) {
+            Text("No bookmarks yet.\nOpen a page, then ⋮ → Add Bookmark.", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+        LazyVerticalGrid(GridCells.Fixed(4), Modifier.padding(horizontal = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            gridItems(b.bookmarks.items, key = { it.id }) { bm ->
+                Column(Modifier.combinedClickable(onClick = { open(bm.url) }, onLongClick = { deleting = bm })
+                    .padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.size(56.dp).background(TileColors[Tiles.colorIndex(bm.url, TileColors.size)], RoundedCornerShape(14.dp)),
+                        contentAlignment = Alignment.Center) {
+                        Text(Tiles.letter(bm.url), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Text(bm.title, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                }
+            }
+        }
+    }
+    deleting?.let { bm ->
+        AlertDialog(onDismissRequest = { deleting = null }, title = { Text("Delete \"${bm.title}\"?") },
+            confirmButton = { TextButton(onClick = { b.bookmarks.delete(bm); deleting = null }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } })
+    }
 }
