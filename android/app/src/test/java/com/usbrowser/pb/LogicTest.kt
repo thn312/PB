@@ -41,6 +41,25 @@ class LogicTest {
         assertTrue(Tiles.colorIndex("https://x.com", 8) in 0..7)
     }
 
+    @Test fun importsCookieEditorJson() {
+        val json = """[
+          {"domain":".x.com","name":"auth","value":"a1","path":"/","hostOnly":false,"secure":true,"httpOnly":true,
+           "sameSite":"no_restriction","expirationDate":2000000000.5},
+          {"domain":"api.x.com","name":"s","value":"v","hostOnly":true,"session":true,"sameSite":"lax"},
+          {"domain":"x.com","name":"old","value":"1","expirationDate":100},
+          {"domain":"","name":"bad"}, {"name":"nodomain"}, 5
+        ]"""
+        val list = CookieImport.parse(json, nowSeconds = 1_000_000.0)
+        assertEquals(2, list.size)
+        assertEquals("https://x.com/", list[0].url)
+        assertEquals("auth=a1; Path=/; Domain=.x.com; Expires=Wed, 18 May 2033 03:33:20 GMT; Secure; HttpOnly; SameSite=None",
+            list[0].header)
+        assertEquals("http://api.x.com/", list[1].url)
+        assertEquals("s=v; Path=/; SameSite=Lax", list[1].header) // host-only: no Domain attribute
+        assertTrue(runCatching { CookieImport.parse("not json") }.isFailure)
+        assertTrue(runCatching { CookieImport.parse("{}") }.isFailure)
+    }
+
     @Test fun flags() = assertEquals("🇺🇸", Urls.flag("us"))
 
     @Test fun readsSharedBlocklist() {

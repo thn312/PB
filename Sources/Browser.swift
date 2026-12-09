@@ -315,7 +315,7 @@ final class Browser: ObservableObject {
 }
 
 @MainActor
-final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
+final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     let webView: WKWebView
     weak var browser: Browser?
     @Published var title = ""
@@ -325,6 +325,8 @@ final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate,
     @Published var canGoBack = false
     @Published var canGoForward = false
     @Published var error = ""
+    /// Non-error banner (download progress / done).
+    @Published var notice = ""
     /// Showing the start page instead of the web view.
     @Published var home = false
 
@@ -409,6 +411,7 @@ final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate,
             if allowApps, navigationAction.navigationType == .linkActivated, let url { UIApplication.shared.open(url) }
             return decisionHandler(.cancel)
         }
+        if navigationAction.shouldPerformDownload { return decisionHandler(.download) } // <a download>, incl. blob: files
         // Prefer YouTube's mobile site. The 5 s guard stops a loop if YouTube ever bounces us back to www.
         if navigationAction.targetFrame?.isMainFrame == true, let m = Self.mobileYouTube(url),
            Date().timeIntervalSince(ytRewroteAt) > 5 {
@@ -420,6 +423,57 @@ final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate,
         if allowApps { return decisionHandler(.allow) } // iOS may hand universal links (x.com…) to their app
         // shortcut: allow+2 is WebKit's private "allow without trying app link"; if a future iOS drops it, links may open apps again.
         decisionHandler(WKNavigationActionPolicy(rawValue: WKNavigationActionPolicy.allow.rawValue + 2) ?? .allow)
+    }
+
+    // Files the page can't show (zip, apk, attachments…) are downloaded. WKDownload uses this tab's data store,
+    // so it goes through the same proxy and cookies as the page.
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                 decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void) {
+        let disposition = (navigationResponse.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
+        let attachment = disposition.lowercased().hasPrefix("attachment")
+        decisionHandler(attachment || (navigationResponse.isForMainFrame && !navigationResponse.canShowMIMEType) ? .download : .allow)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    private var downloads: [WKDownload: String] = [:] // download -> file name, for the "saved" message
+
+    /// Saved into the app's Documents folder, which the Files app shows under On My iPhone › PB.
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
+        let url = Self.freeURL(for: (suggestedFilename as NSString).lastPathComponent)
+        downloads[download] = url.lastPathComponent
+        notice = "Downloading \(url.lastPathComponent)…"
+        return url
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        notice = "Saved \(downloads.removeValue(forKey: download) ?? "file") · Files app › On My iPhone › PB"
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        downloads[download] = nil
+        notice = ""
+        self.error = "⚠️ Download failed: \(error.localizedDescription)"
+    }
+
+    /// Documents/name, or "name (2).ext"… if that file already exists.
+    static func freeURL(for name: String) -> URL {
+        let name = name.isEmpty ? "download" : name
+        let dir = URL.documentsDirectory
+        let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
+        var url = dir.appending(path: name)
+        var n = 2
+        while FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
+            url = dir.appending(path: "\(base) (\(n))" + (ext.isEmpty ? "" : ".\(ext)"))
+            n += 1
+        }
+        return url
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

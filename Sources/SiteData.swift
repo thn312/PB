@@ -56,4 +56,43 @@ enum SiteData {
         let data = (try? JSONSerialization.data(withJSONObject: list, options: [.prettyPrinted, .sortedKeys])) ?? Data("[]".utf8)
         return String(decoding: data, as: UTF8.self)
     }
+
+    struct BadJSON: LocalizedError {
+        var errorDescription: String? { "Clipboard doesn't hold cookie JSON (Cookie-Editor / EditThisCookie format)." }
+    }
+
+    /// The reverse of exportJSON. Entries without a name/domain, or already expired, are skipped.
+    nonisolated static func parseJSON(_ text: String, now: Date = Date()) throws -> [HTTPCookie] {
+        guard let list = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [[String: Any]] else { throw BadJSON() }
+        return list.compactMap { o in
+            guard let name = o["name"] as? String, !name.isEmpty,
+                  let raw = o["domain"] as? String, !raw.isEmpty else { return nil }
+            let host = raw.hasPrefix(".") ? String(raw.dropFirst()) : raw
+            let hostOnly = o["hostOnly"] as? Bool ?? !raw.hasPrefix(".")
+            var p: [HTTPCookiePropertyKey: Any] = [
+                .name: name, .value: o["value"] as? String ?? "",
+                .domain: hostOnly ? host : "." + host, // leading dot = also sent to subdomains
+                .path: (o["path"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "/",
+            ]
+            if o["secure"] as? Bool == true { p[.secure] = "TRUE" }
+            if o["httpOnly"] as? Bool == true { p[HTTPCookiePropertyKey("HttpOnly")] = "TRUE" }
+            if o["session"] as? Bool != true, let exp = (o["expirationDate"] as? NSNumber)?.doubleValue {
+                guard exp > now.timeIntervalSince1970 else { return nil }
+                p[.expires] = Date(timeIntervalSince1970: exp)
+            }
+            switch (o["sameSite"] as? String)?.lowercased() {
+            case "lax": p[.sameSitePolicy] = HTTPCookieStringPolicy.sameSiteLax.rawValue
+            case "strict": p[.sameSitePolicy] = HTTPCookieStringPolicy.sameSiteStrict.rawValue
+            default: break
+            }
+            return HTTPCookie(properties: p)
+        }
+    }
+
+    /// Adds the cookies to the shared store (all tabs). Returns how many were added.
+    static func importJSON(_ text: String) async throws -> Int {
+        let list = try parseJSON(text)
+        for c in list { await store.httpCookieStore.setCookie(c) }
+        return list.count
+    }
 }

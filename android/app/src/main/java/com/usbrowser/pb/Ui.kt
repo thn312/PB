@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.view.ViewGroup
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Cookie
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
@@ -312,6 +314,14 @@ private fun BottomBar(b: Browser, tab: Tab, open: (Sheet) -> Unit) {
                     onClick = { menu = false; open(Sheet.History) })
                 DropdownMenuItem(text = { Text("Check My IP") }, leadingIcon = { Icon(Icons.Filled.NetworkCheck, null) },
                     onClick = { menu = false; tab.go("https://browserleaks.com/ip") })
+                val ctx = b.activity
+                DropdownMenuItem(text = { Text("Import Cookies from Clipboard") }, leadingIcon = { Icon(Icons.Filled.Cookie, null) },
+                    onClick = {
+                        menu = false
+                        val clip = (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
+                        val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString() ?: ""
+                        Toast.makeText(ctx, b.importCookies(text), Toast.LENGTH_LONG).show()
+                    })
                 HorizontalDivider()
                 DropdownMenuItem(text = { Text("Block Ads & Trackers") }, leadingIcon = { Icon(Icons.Filled.Shield, null) },
                     trailingIcon = { Checkbox(b.adblock, null) }, onClick = { b.changeAdblock(!b.adblock) })

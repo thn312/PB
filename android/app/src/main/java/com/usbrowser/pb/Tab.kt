@@ -74,6 +74,9 @@ class Tab(private val browser: Browser, private val activity: MainActivity) {
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true) // needed by some logins
         webView.webViewClient = Client()
         webView.webChromeClient = Chrome()
+        webView.setDownloadListener { url, ua, disposition, mime, _ ->
+            browser.download(url, ua, disposition, mime, this.url)
+        }
         webView.setOnLongClickListener {
             val hit = webView.hitTestResult
             if (hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE && hit.extra != null) {

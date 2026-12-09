@@ -2,6 +2,9 @@ package com.usbrowser.pb
 
 import org.json.JSONArray
 import java.net.URLEncoder
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 /** Pure helpers (no Android APIs) so they run in plain unit tests. */
 object Urls {
@@ -68,6 +71,44 @@ object Blocklist {
             if (dot < 0) return false
             h = h.substring(dot + 1)
         }
+    }
+}
+
+/** Cookie-Editor / EditThisCookie JSON (same format the iOS app exports) -> what CookieManager.setCookie takes. */
+object CookieImport {
+    class Entry(val url: String, val header: String)
+
+    /** Throws on input that isn't a JSON array. Entries without a name/domain, or already expired, are skipped. */
+    fun parse(json: String, nowSeconds: Double = System.currentTimeMillis() / 1000.0): List<Entry> {
+        val arr = JSONArray(json.trim())
+        val out = mutableListOf<Entry>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val name = o.optString("name")
+            val raw = o.optString("domain")
+            if (name.isEmpty() || raw.isEmpty()) continue
+            val host = raw.removePrefix(".")
+            val hostOnly = if (o.has("hostOnly")) o.optBoolean("hostOnly") else !raw.startsWith(".")
+            val path = o.optString("path").ifEmpty { "/" }
+            val secure = o.optBoolean("secure")
+            val h = StringBuilder("$name=${o.optString("value")}; Path=$path")
+            if (!hostOnly) h.append("; Domain=.$host") // no Domain attribute = only that exact host
+            if (!o.optBoolean("session") && o.has("expirationDate")) {
+                val exp = o.optDouble("expirationDate")
+                if (exp.isNaN() || exp <= nowSeconds) continue
+                h.append("; Expires=").append(DateTimeFormatter.RFC_1123_DATE_TIME.format(
+                    Instant.ofEpochSecond(exp.toLong()).atZone(ZoneOffset.UTC)))
+            }
+            if (secure) h.append("; Secure")
+            if (o.optBoolean("httpOnly")) h.append("; HttpOnly")
+            when (o.optString("sameSite").lowercase()) {
+                "lax" -> h.append("; SameSite=Lax")
+                "strict" -> h.append("; SameSite=Strict")
+                "no_restriction", "none" -> if (secure) h.append("; SameSite=None") // None without Secure is rejected
+            }
+            out += Entry("${if (secure) "https" else "http"}://$host$path", h.toString())
+        }
+        return out
     }
 }
 

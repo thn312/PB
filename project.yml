@@ -14,6 +14,8 @@ targets:
       path: Info.plist
       properties:
         UIBackgroundModes: [audio] # keep YouTube/music playing with the screen off
+        UIFileSharingEnabled: true # downloads (Documents) show in the Files app
+        LSSupportsOpeningDocumentsInPlace: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.usbrowser.app

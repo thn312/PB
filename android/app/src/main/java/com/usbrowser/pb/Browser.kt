@@ -1,5 +1,12 @@
 package com.usbrowser.pb
 
+import android.content.ContentValues
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.webkit.CookieManager
+import android.webkit.URLUtil
+import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -13,8 +20,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.io.OutputStream
 import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
 /** App state: proxies, tabs, scripts. Everything here runs on the main thread unless noted. */
@@ -183,6 +195,73 @@ class Browser(val activity: MainActivity) {
         if (current == t) current = tabs.lastOrNull()
         if (tabs.isEmpty()) newTab()
     }
+
+    /** Cookie-Editor JSON from the clipboard into WebView's cookie store (all tabs). Returns a message for the user. */
+    fun importCookies(json: String): String {
+        val list = try { CookieImport.parse(json) } catch (e: Exception) {
+            return "Clipboard doesn't hold cookie JSON (Cookie-Editor / EditThisCookie format)."
+        }
+        if (list.isEmpty()) return "No valid cookies in the clipboard."
+        val cm = CookieManager.getInstance()
+        list.forEach { cm.setCookie(it.url, it.header) }
+        cm.flush()
+        current?.webView?.reload()
+        return "Imported ${list.size} cookies."
+    }
+
+    /**
+     * Downloads through the same proxy as the tabs (Android's DownloadManager would use the real IP),
+     * with the page's cookies, into Downloads.
+     * shortcut: blob:/data: links (files the page builds in JS) aren't supported; add a JS bridge if a site needs them.
+     */
+    fun download(url: String, userAgent: String, contentDisposition: String?, mime: String?, referer: String) {
+        val c = client
+        if (c == null || !url.startsWith("http")) { toast("Can't download this file"); return }
+        val name = URLUtil.guessFileName(url, contentDisposition, mime)
+        toast("Downloading $name…")
+        scope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                try {
+                    val req = Request.Builder().url(url).header("User-Agent", userAgent).header("Referer", referer)
+                        .apply { CookieManager.getInstance().getCookie(url)?.let { header("Cookie", it) } }.build()
+                    c.newBuilder().readTimeout(60, TimeUnit.SECONDS).build().newCall(req).execute().use { r ->
+                        if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
+                        val body = r.body ?: throw IOException("Empty response")
+                        saveToDownloads(name, mime ?: body.contentType()?.toString()) { out -> body.byteStream().copyTo(out) }
+                    }
+                    "Saved $name to Downloads"
+                } catch (e: Exception) {
+                    "Download failed: ${e.message ?: e.javaClass.simpleName}"
+                }
+            }
+            toast(msg)
+        }
+    }
+
+    private fun saveToDownloads(name: String, mime: String?, write: (OutputStream) -> Unit) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            val res = activity.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, name)
+                if (mime != null) put(MediaStore.Downloads.MIME_TYPE, mime)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = res.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IOException("Can't create file")
+            try {
+                res.openOutputStream(uri)?.use(write) ?: throw IOException("Can't write file")
+                res.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+            } catch (e: Exception) {
+                res.delete(uri, null, null) // no half-written file left behind
+                throw e
+            }
+        } else {
+            // shortcut: Android 8–9 saves into the app's own Downloads folder (no storage permission needed).
+            val dir = activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: throw IOException("No storage")
+            File(dir, name).outputStream().use(write)
+        }
+    }
+
+    private fun toast(msg: String) = Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
 
     /** The OS pauses page video when the app leaves the screen; youtube.js undoes that for YouTube. */
     fun setBackground(on: Boolean) = tabs.forEach { it.webView.evaluateJavascript("window.__pbBg && __pbBg($on)", null) }

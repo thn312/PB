@@ -98,6 +98,13 @@ struct BrowserScreen: View {
                         .background(Color.red.opacity(0.9))
                         .onTapGesture { tab.error = "" }
                         .accessibilityHint("Tap to dismiss")
+                } else if !tab.notice.isEmpty {
+                    Text(tab.notice)
+                        .font(.caption).foregroundStyle(.white)
+                        .padding(10).frame(maxWidth: .infinity)
+                        .background(Color.green.opacity(0.9))
+                        .onTapGesture { tab.notice = "" }
+                        .accessibilityHint("Tap to dismiss")
                 }
                 if typing { suggestionList }
             }
@@ -517,8 +524,9 @@ struct HistoryView: View {
 
 struct SiteDataView: View {
     let site: String
-    let onCleared: () -> Void
+    let onChanged: () -> Void // cookies changed: reload the tab
     @Environment(\.dismiss) private var dismiss
+    @State private var imported: String?
     @State private var cookies: [HTTPCookie] = []
     @State private var loaded = false
     @State private var copied = false
@@ -546,8 +554,22 @@ struct SiteDataView: View {
                         Label("Export Cookies…", systemImage: "square.and.arrow.up")
                     }
                     .disabled(cookies.isEmpty)
+                    Button {
+                        Task {
+                            do {
+                                let n = try await SiteData.importJSON(UIPasteboard.general.string ?? "")
+                                imported = n == 0 ? "No valid cookies in the clipboard." : "Imported \(n) cookies."
+                                await reload()
+                                onChanged()
+                            } catch {
+                                imported = error.localizedDescription
+                            }
+                        }
+                    } label: {
+                        Label("Import Cookies from Clipboard", systemImage: "square.and.arrow.down")
+                    }
                 } footer: {
-                    Text("Cookie-Editor / EditThisCookie format. Cookies are logins: anyone who has them is signed in as you.")
+                    Text((imported.map { $0 + "\n" } ?? "") + "Cookie-Editor / EditThisCookie format. Cookies are logins: anyone who has them is signed in as you.")
                 }
 
                 Section("\(cookies.count) cookies") {
@@ -587,7 +609,7 @@ struct SiteDataView: View {
                     Task {
                         if which == .all { await SiteData.clearAll() } else { await SiteData.clear(site: site) }
                         await reload()
-                        onCleared()
+                        onChanged()
                     }
                 }
             } message: {

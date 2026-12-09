@@ -32,6 +32,15 @@ Both apps. On Android, PiP shrinks the whole app, so PB first stretches the play
 - **Copy / Export** them as JSON in the Cookie-Editor / EditThisCookie format (importable into Chrome and other tools);
 - **Clear Cookies & Data** for this site, or **Clear All Website Data** (signs you out; history is kept).
 
+**Import cookies** (both apps): copy a Cookie-Editor / EditThisCookie JSON export (e.g. from Chrome on your PC), then
+iOS: ⋯ → Cookies & Site Data → **Import Cookies from Clipboard**; Android: ⋮ → **Import Cookies from Clipboard**.
+Cookies for any site are added (not just the current one) and the tab reloads; expired ones are skipped.
+
+## Downloads
+Links to files (zip, apk, pdf attachments…) download through the active proxy with the page's cookies.
+- iOS: saved to Files app → On My iPhone → PB. Also handles `<a download>` and blob: files.
+- Android: saved to Downloads (Android 8–9: the app's own Downloads folder). blob:/data: links aren't supported yet.
+
 ## YouTube
 `Sources/youtube.js` (YouTube only):
 - **Background play**: keeps playing with the screen off or the app in the background (audio background mode + the page always looks visible).
