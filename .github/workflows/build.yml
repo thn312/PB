@@ -30,6 +30,7 @@ jobs:
         with:
           name: PB-ipa
           path: PB.ipa
+          retention-days: 1 # only passes files to the release job; the GitHub Release keeps them
 
   android:
     runs-on: ubuntu-latest
@@ -57,6 +58,7 @@ jobs:
         with:
           name: PB-apk
           path: PB.apk
+          retention-days: 1 # only passes files to the release job; the GitHub Release keeps them
 
   release:
     needs: [ios, android]
